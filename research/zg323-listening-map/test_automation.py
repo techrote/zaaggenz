@@ -1,8 +1,12 @@
-import json,pathlib,csv,io,os,tempfile
+import array,math,wave,json,pathlib,csv,io,os,tempfile
 from playwright.sync_api import sync_playwright
 root=pathlib.Path(__file__).resolve().parent
 fixture=tempfile.TemporaryDirectory(prefix='zaag-listening-fixture-')
 tone=pathlib.Path(fixture.name)/'65-minute-synthetic-only.wav'
+unit=array.array('h',(int(1300*math.sin(2*math.pi*220*i/8000)) for i in range(8000))).tobytes()
+with wave.open(str(tone),'wb') as wav:
+    wav.setparams((1,2,8000,0,'NONE','not compressed'))
+    for _ in range(3900):wav.writeframesraw(unit)
 with sync_playwright() as p:
  browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_EXECUTABLE'),args=['--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--no-zygote','--disable-setuid-sandbox','--single-process'])
  ctx=browser.new_context(viewport={'width':533,'height':711},has_touch=True,is_mobile=True,accept_downloads=True,offline=True)
