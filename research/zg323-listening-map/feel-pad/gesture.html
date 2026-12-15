@@ -1,0 +1,89 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zaaggenz // Feel Pad</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10101a;color:#f9eaf8;font:17px system-ui,sans-serif}main{max-width:800px;margin:auto;padding:14px}h1{font-size:1.45rem;margin:0}p{margin:.5em 0}fieldset{border:0;padding:0;margin:0}audio{display:block;width:100%;margin:8px 0}button{color:inherit;background:#282034;border:1px solid #8b668c;border-radius:7px;font:inherit;padding:9px;margin:3px 2px}button[aria-pressed=true]{background:#683040;border-color:#ff8db9}#pad{height:42vh;min-height:155px;position:relative;border:1px solid #8b668c;border-radius:14px;touch-action:none;user-select:none;overflow:hidden;background:repeating-linear-gradient(90deg,transparent 0 24.7%,#dabbda42 25%),repeating-linear-gradient(0deg,transparent 0 24.7%,#dabbda42 25%),linear-gradient(55deg,#1a2735,#392047 60%,#59314f)}#pad span{position:absolute;font-size:.82rem;padding:7px;pointer-events:none;background:#171321bb;border-radius:5px}.top{top:0;left:0}.low{bottom:0;left:0}.left{bottom:0;left:50%;transform:translateX(-50%)}.right{bottom:0;right:0}.dot{position:absolute;border-radius:50%;transform:translate(-50%,-50%);width:22px;height:22px;background:#ff9acb;border:2px solid white;pointer-events:none}.dot.secondary{background:#9ff9f8}#hud,#wire{font-size:.84rem;color:#dfc7e2}
+</style>
+<main><h1>Feel Pad</h1><p>Play the mix. Move right when it pulls you into the groove, up when you’re enjoying it. Add a finger and spread to mark how big it hits.</p>
+<label>Local mix <input id="file" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a"></label>
+<audio id="audio" controls preload="metadata"></audio>
+<button id="record" aria-pressed="false">Arm capture</button> <span id="wire" role="status">Starting</span>
+<div id="pad" aria-label="Multitouch expression pad"><span class="top">↑ More enjoyment</span><span class="low">↓ Less enjoyment</span><span class="left">← Out of groove</span><span class="right">Locked in →</span></div>
+<p id="hud">Lift off = no rating. Spread is optional.</p>
+<button id="pulse" style="touch-action:none;width:100%;min-height:48px">Tap the pulse you feel</button>
+<fieldset aria-label="Timestamp markers"><button data-tag="fakeout">Fake-out</button><button data-tag="return">Beat’s back</button><button data-tag="texture">Texture hit</button></fieldset>
+</main>
+<script nonce="__NONCE__">
+'use strict';
+const el=id=>document.getElementById(id), a=el('audio'), pad=el('pad'), rec=el('record'), wire=el('wire'), hud=el('hud');
+const TOKEN='__TOKEN__', QMAX=3000, originId=Array.from(crypto.getRandomValues(new Uint32Array(4)), x=>x.toString(16).padStart(8,'0')).join('');
+let seq=0, take=0, armed=false, f=null, url=null, pending=[], sending=false, closed=false, running=false, quantized=false;
+const points=new Map(), round=x=>Math.round(x*1000)/1000, ms=()=>Math.round(a.currentTime*1000);
+function push(type, data={}){
+ if(pending.length>=QMAX){closed=true;armed=false;rec.disabled=true;rec.setAttribute('aria-pressed','false');rec.textContent='Capture stopped';return;}
+ pending.push({v:1,session:originId,seq:++seq,take,t_ms:ms(),type,...data});
+}
+function active(){return armed && f && running && !a.paused && !a.seeking && !document.hidden;}
+function clear(reason){
+ if(quantized) push('end',{reason});
+ quantized=false;for(const {dot} of points.values())dot.remove();points.clear();
+ hud.textContent='Lift off = no rating. Spread is optional.';
+}
+el('file').onchange=e=>{
+ const file=e.target.files[0];if(!file)return;
+ if(armed){clear('track');push('disarm');armed=false;rec.setAttribute('aria-pressed','false');rec.textContent='Arm capture';}
+ running=false;if(url)URL.revokeObjectURL(url);f=file;url=URL.createObjectURL(f);a.src=url;
+};
+rec.onclick=()=>{
+ if(!f||!f.size){wire.textContent='Pick a mix first';return;}
+ if(armed){clear('disarm');push('disarm');}else{take++;push('arm',{bytes:f.size,duration_ms:Number.isFinite(a.duration)?Math.round(a.duration*1000):null});}
+ armed=closed?false:!armed;rec.setAttribute('aria-pressed',String(armed));rec.textContent=armed?'Disarm capture':'Arm capture';
+};
+a.onplaying=()=>{running=true;};
+a.onwaiting=()=>{clear('buffer');running=false;};
+a.onpause=()=>{clear('pause');running=false;};
+a.onended=()=>{clear('ended');running=false;};
+a.onseeking=()=>clear('seek');
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clear('hidden');});
+window.addEventListener('blur',()=>clear('blur'));
+el('pulse').onpointerdown=e=>{if(e.button===0&&active())push('pulse');};
+el('pulse').onclick=e=>{if(e.detail===0&&active())push('pulse');};
+for(const b of document.querySelectorAll('[data-tag]'))b.onclick=()=>{if(armed&&f){push('marker',{tag:b.dataset.tag});hud.textContent='Marked '+b.textContent+' · '+(ms()/1000).toFixed(2)+' s';}};
+const clamp=x=>Math.max(0,Math.min(1,x));
+function locate(e,p){const r=pad.getBoundingClientRect();p.x=clamp((e.clientX-r.x)/r.width);p.y=clamp((e.clientY-r.y)/r.height);p.dot.style.left=p.x*100+'%';p.dot.style.top=p.y*100+'%';}
+pad.onpointerdown=e=>{
+ if(!active()||points.size>=2||e.button!==0)return;
+ const dot=document.createElement('div');dot.className='dot'+(points.size?' secondary':'');pad.append(dot);
+ const p={dot};locate(e,p);points.set(e.pointerId,p);pad.setPointerCapture(e.pointerId);
+ if(!quantized){push('begin');quantized=true;}
+ sample();
+};
+pad.onpointermove=e=>{if(points.has(e.pointerId))locate(e,points.get(e.pointerId));};
+function end(e){
+ const p=points.get(e.pointerId);if(!p)return;
+ if(points.keys().next().value===e.pointerId){clear(e.type==='pointerup'?'lift':'cancel');return;}
+ p.dot.remove();points.delete(e.pointerId);sample();
+}
+pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=end;
+function sample(){
+ if(!active()||!points.size)return;
+ const [p,q]=points.values(), r=pad.getBoundingClientRect();
+ const spread=q?round(clamp(Math.hypot((q.x-p.x)*r.width,(q.y-p.y)*r.height)/(Math.min(r.width,r.height)*0.75))):null;
+ push('sample',{groove:round(p.x),enjoyment:round(1-p.y),impact:spread,contacts:q?2:1});
+ hud.textContent='Groove '+Math.round(p.x*100)+' · Enjoyment '+Math.round((1-p.y)*100)+(spread===null?'':' · Impact '+Math.round(spread*100));
+}
+setInterval(sample,50);
+async function flush(){
+ if(sending||!pending.length)return;
+ sending=true;const batch=pending.slice(0,80);
+ try{
+  const res=await fetch('/events',{method:'POST',headers:{'Content-Type':'application/json','X-Feel-Token':TOKEN},body:JSON.stringify(batch)});
+  if(!res.ok)throw Error(res.status);
+  pending.splice(0,batch.length);
+  wire.textContent=closed?'Buffer filled; capture stopped':pending.length?'USB saving · '+pending.length+' queued':'USB saved';
+ }catch(e){wire.textContent='USB not saving · '+pending.length+' queued. Keep page open; reconnect to same receiver.';}
+ finally{sending=false;}
+}
+setInterval(flush,200);
+addEventListener('beforeunload',e=>{if(pending.length){e.preventDefault();e.returnValue='';}});
+wire.textContent='Ready · nothing captured while disarmed';
+</script>
